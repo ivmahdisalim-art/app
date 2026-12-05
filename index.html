@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="App">
+<title>Anmelden</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --line: #ccc; --btn: #111; --btnfg: #fff; --err: #c00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #eee; --line: #444; --btn: #eee; --btnfg: #000; --err: #f66; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px -apple-system, system-ui, sans-serif; }
+  main { max-width: 320px; margin: 18vh auto 0; padding: 0 16px; }
+  form { display: grid; gap: 12px; }
+  input { padding: 12px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+  button { padding: 12px; font-size: 16px; border: 0; border-radius: 10px; background: var(--btn); color: var(--btnfg); }
+  #e { color: var(--err); min-height: 1.2em; margin-top: 12px; }
+  [hidden] { display: none !important; }
+</style>
+<!-- MI_BUILD="20261205002856" -->
+</head>
+<body>
+<main id="m">
+  <form id="p" hidden autocomplete="on">
+    <input name="u" type="email" autocomplete="username" placeholder="E-Mail" required>
+    <input name="w" type="password" autocomplete="current-password" placeholder="Passwort" required>
+    <button>Weiter</button>
+  </form>
+  <form id="c" hidden>
+    <input name="k" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code" required>
+    <button>Weiter</button>
+  </form>
+  <div id="e" role="alert"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* Neutrale Anmeldung (H-3): Passwort + Code, erst danach wird die eigentliche Seite aus dem privaten Speicher geladen.
+   Hier steht bewusst nichts über das, was dahinter liegt. */
+(async () => {
+  "use strict";
+  const sb = window.supabase.createClient("https://uhqjekecsbtppfmjrnce.supabase.co", "sb_publishable_JZFHU7bT57m_55gSBwx34A_Qlz7bpBn",
+                                          { auth: { persistSession: true, autoRefreshToken: true } });
+  const $ = s => document.querySelector(s);
+  const msg = t => { $("#e").textContent = t || ""; };
+  const grund = err => {   // was Supabase wirklich meldet, ohne Geheimnisse
+    const st = err && err.status, m = String((err && (err.code || err.message)) || "");
+    if (st === 429) return "Zu viele Versuche – bitte 5 Minuten warten.";
+    if (/invalid|expired|mfa_verification_failed/i.test(m)) return "Code stimmt nicht – frischen Code nehmen.";
+    if (/timeout|network|fetch/i.test(m)) return "Keine Verbindung.";
+    return "Fehler" + (st ? " " + st : "") + (m ? ": " + m.slice(0, 80) : "");
+  };
+  const zeige = id => { for (const f of document.forms) f.hidden = f.id !== id; const i = id && $("#" + id + " input"); if (i) i.focus(); };
+
+  async function laden() {
+    zeige(null); msg("…");
+    const { data, error } = await sb.storage.from("app").download("index.html");
+    if (error || !data) { msg("Nicht verfügbar."); zeige("c"); return; }
+    const html = await data.text();
+    sb.auth.stopAutoRefresh();   // ab hier übernimmt die geladene Seite die Sitzung
+    document.open(); document.write(html); document.close();
+  }
+
+  async function weiter() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { msg(""); return zeige("p"); }
+    const { data: a } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (a && a.currentLevel === "aal2") return laden();
+    if (a && a.nextLevel === "aal2") { msg(""); return zeige("c"); }
+    msg("Kein zweiter Faktor eingerichtet."); zeige(null);
+  }
+
+  $("#p").addEventListener("submit", async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const { error } = await sb.auth.signInWithPassword({ email: f.get("u"), password: f.get("w") });
+    if (error) return msg("Anmeldung fehlgeschlagen.");
+    weiter();
+  });
+  $("#c").addEventListener("submit", async e => {
+    e.preventDefault(); const code = String(new FormData(e.target).get("k") || "").trim();
+    const { data, error: fe } = await sb.auth.mfa.listFactors();
+    if (fe) return msg(grund(fe));
+    const alle = (data && data.totp) || [];
+    if (!alle.length) return msg("Kein zweiter Faktor eingerichtet.");
+    let letzter = null;
+    for (const t of alle) {   // mehrere Faktoren: jeden probieren, der passende gewinnt
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: t.id, code });
+      if (!error) return laden();
+      letzter = error;
+      if (error.status === 429) break;
+    }
+    e.target.reset(); msg(grund(letzter) + (alle.length > 1 ? " (" + alle.length + " Faktoren)" : ""));
+  });
+
+  if (location.hash === "#abmelden") { await sb.auth.signOut(); history.replaceState(null, "", location.pathname); }
+  weiter();
+})();
+</script>
+</body>
+</html>
