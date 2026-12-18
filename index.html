@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="App">
+<title>Anmelden</title>
+<style id="r">html{display:none}</style>
+<script>/* nur als eigenes Fenster zeigen, nie eingebettet in einer fremden Seite */
+if (window.self === window.top) document.getElementById("r").remove();</script>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #111; --line: #ccc; --btn: #111; --btnfg: #fff; --err: #c00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --fg: #eee; --line: #444; --btn: #eee; --btnfg: #000; --err: #f66; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px -apple-system, system-ui, sans-serif; }
+  main { max-width: 320px; margin: 18vh auto 0; padding: 0 16px; }
+  form { display: grid; gap: 12px; }
+  input { padding: 12px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+  button { padding: 12px; font-size: 16px; border: 0; border-radius: 10px; background: var(--btn); color: var(--btnfg); }
+  #e { color: var(--err); min-height: 1.2em; margin-top: 12px; }
+  [hidden] { display: none !important; }
+</style>
+<!-- MI_BUILD="20261218125009" -->
+</head>
+<body>
+<main id="m">
+  <form id="p" hidden autocomplete="on">
+    <input name="u" type="email" autocomplete="username" placeholder="E-Mail" required>
+    <input name="w" type="password" autocomplete="current-password" placeholder="Passwort" required>
+    <button>Weiter</button>
+  </form>
+  <form id="a" hidden>
+    <span>Einladung oder Passwort-Link: zum Fortfahren antippen.</span>
+    <button>Einladung annehmen</button>
+  </form>
+  <form id="n" hidden>
+    <span>Eigenes Passwort festlegen (mindestens 10 Zeichen)</span>
+    <input name="w1" type="password" autocomplete="new-password" minlength="10" placeholder="Neues Passwort" required>
+    <input name="w2" type="password" autocomplete="new-password" minlength="10" placeholder="Noch einmal" required>
+    <button>Speichern</button>
+  </form>
+  <form id="q" hidden>
+    <span>Zweiten Faktor einrichten: Authenticator-App installieren (z. B. Microsoft oder Google). Am Handy auf den Knopf tippen, am Computer den QR-Code scannen. Dann den Code aus der App eingeben.</span>
+    <a id="ol" href="#" style="padding:12px;border-radius:10px;background:var(--btn);color:var(--btnfg);text-align:center;text-decoration:none">In Authenticator-App öffnen</a>
+    <img id="qr" alt="QR-Code" width="220" height="220" style="justify-self:center;background:#fff;padding:8px;border-radius:10px">
+    <details><summary>Geht nicht? Schlüssel von Hand eingeben</summary><span style="font-size:13px">In der App „Konto hinzufügen“ › „Code manuell eingeben“:</span> <code id="sk" style="word-break:break-all;user-select:all"></code> <button type="button" id="skc">Kopieren</button></details>
+    <input name="k" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code" required>
+    <button>Weiter</button>
+  </form>
+  <form id="c" hidden>
+    <input name="k" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="Code" required>
+    <button>Weiter</button>
+  </form>
+  <div id="e" role="alert"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
+<script>
+/* Neutrale Anmeldung (H-3): Passwort + Code, erst danach wird die eigentliche Seite aus dem privaten Speicher geladen.
+   Hier steht bewusst nichts über das, was dahinter liegt. */
+(async () => {
+  "use strict";
+  if (window.self !== window.top) return;   // eingebettet: nichts anzeigen, nichts anmelden
+  /* Einladungs- oder Zurücksetzen-Link (13.12.): Die Mail führt mit token_hash hierher, eingelöst wird erst beim Antippen –
+     Link-Prüfer der Mail-Anbieter öffnen Links vorab und hätten den Einmal-Code sonst verbraucht. */
+  const h = new URLSearchParams(location.hash.slice(1));
+  const art = h.get("type"), tokenHash = h.get("token_hash"), linkFehler = h.get("error_code") || h.get("error");
+  let neuesPasswort = art === "invite" || art === "recovery";
+  if (tokenHash || linkFehler) history.replaceState(null, "", location.pathname);
+  const sb = window.supabase.createClient("https://uhqjekecsbtppfmjrnce.supabase.co", "sb_publishable_JZFHU7bT57m_55gSBwx34A_Qlz7bpBn",
+                                          { auth: { persistSession: true, autoRefreshToken: true } });
+  const $ = s => document.querySelector(s);
+  const msg = t => { $("#e").textContent = t || ""; };
+  const grund = err => {   // was Supabase wirklich meldet, ohne Geheimnisse
+    const st = err && err.status, m = String((err && (err.code || err.message)) || "");
+    if (st === 429) return "Zu viele Versuche – bitte 5 Minuten warten.";
+    if (/invalid|expired|mfa_verification_failed/i.test(m)) return "Code stimmt nicht – frischen Code nehmen.";
+    if (/timeout|network|fetch/i.test(m)) return "Keine Verbindung.";
+    return "Fehler" + (st ? " " + st : "") + (m ? ": " + m.slice(0, 80) : "");
+  };
+  const zeige = id => { for (const f of document.forms) f.hidden = f.id !== id; const i = id && $("#" + id + " input"); if (i) i.focus(); };
+
+  async function laden() {
+    zeige(null); msg("…");
+    const { data: { session: s } } = await sb.auth.getSession();
+    const datei = ((s && s.user && s.user.app_metadata) || {}).rolle === "partner" ? "partner.html" : "index.html";
+    const { data, error } = await sb.storage.from("app").download(datei);
+    if (error || !data) { msg("Nicht verfügbar."); zeige("c"); return; }
+    const html = await data.text();
+    sb.auth.stopAutoRefresh();   // ab hier übernimmt die geladene Seite die Sitzung
+    document.open(); document.write(html); document.close();
+  }
+
+  async function weiter() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { msg(""); return zeige("p"); }
+    const u = session.user || {};   // Partner mit Startpasswort: beim ersten Anmelden eigenes Passwort festlegen (13.12.)
+    if ((u.app_metadata || {}).rolle === "partner" && !(u.user_metadata || {}).pw_eigen) neuesPasswort = true;
+    if (neuesPasswort) { history.replaceState(null, "", location.pathname); msg(""); return zeige("n"); }
+    const { data: a } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (a && a.currentLevel === "aal2") return laden();
+    if (a && a.nextLevel === "aal2") { msg(""); return zeige("c"); }
+    einrichten();
+  }
+
+  let neuFaktor = null;
+  async function einrichten() {   // noch kein zweiter Faktor: jetzt einrichten (alte, nie bestätigte Versuche vorher entfernen)
+    msg("…"); zeige(null);
+    const { data: l } = await sb.auth.mfa.listFactors();
+    for (const f of ((l && l.all) || []).filter(f => f.status !== "verified")) await sb.auth.mfa.unenroll({ factorId: f.id });
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Handy " + Date.now() });
+    if (error || !data) return msg(grund(error));
+    neuFaktor = data.id;
+    let svg = String(data.totp.qr_code || "");
+    if (svg.startsWith("data:")) { svg = svg.slice(svg.indexOf(",") + 1); if (/^%3C/i.test(svg)) svg = decodeURIComponent(svg); }
+    $("#qr").src = svg.startsWith("<") ? URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" })) : String(data.totp.qr_code);
+    $("#sk").textContent = data.totp.secret || "";
+    $("#ol").href = /^otpauth:\/\//.test(data.totp.uri || "") ? data.totp.uri : "#"; $("#ol").hidden = !/^otpauth:\/\//.test(data.totp.uri || "");
+    msg(""); zeige("q");
+  }
+
+  $("#skc").addEventListener("click", async () => { try { await navigator.clipboard.writeText($("#sk").textContent); $("#skc").textContent = "Kopiert"; } catch (_) { getSelection().selectAllChildren($("#sk")); } });
+  $("#p").addEventListener("submit", async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const { error } = await sb.auth.signInWithPassword({ email: f.get("u"), password: f.get("w") });
+    if (error) return msg("Anmeldung fehlgeschlagen.");
+    weiter();
+  });
+  $("#n").addEventListener("submit", async e => {
+    e.preventDefault(); const f = new FormData(e.target);
+    if (f.get("w1") !== f.get("w2")) return msg("Die beiden Passwörter sind verschieden.");
+    const { error } = await sb.auth.updateUser({ password: f.get("w1"), data: { pw_eigen: true } });
+    if (error) return msg(grund(error));
+    e.target.reset(); neuesPasswort = false; weiter();
+  });
+  $("#q").addEventListener("submit", async e => {
+    e.preventDefault(); const code = String(new FormData(e.target).get("k") || "").trim();
+    const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: neuFaktor, code });
+    if (error) { e.target.reset(); return msg(grund(error)); }
+    laden();
+  });
+  $("#c").addEventListener("submit", async e => {
+    e.preventDefault(); const code = String(new FormData(e.target).get("k") || "").trim();
+    const { data, error: fe } = await sb.auth.mfa.listFactors();
+    if (fe) return msg(grund(fe));
+    const alle = (data && data.totp) || [];
+    if (!alle.length) return msg("Kein zweiter Faktor eingerichtet.");
+    let letzter = null;
+    for (const t of alle) {   // mehrere Faktoren: jeden probieren, der passende gewinnt
+      const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: t.id, code });
+      if (!error) return laden();
+      letzter = error;
+      if (error.status === 429) break;
+    }
+    e.target.reset(); msg(grund(letzter) + (alle.length > 1 ? " (" + alle.length + " Faktoren)" : ""));
+  });
+
+  $("#a").addEventListener("submit", async e => {
+    e.preventDefault(); msg("…");
+    const { error } = await sb.auth.verifyOtp({ token_hash: tokenHash, type: art });
+    if (error) { msg("Der Link ist abgelaufen oder wurde schon benutzt. Bitte einen neuen anfordern."); return zeige("p"); }
+    neuesPasswort = true; weiter();
+  });
+
+  if (linkFehler) { msg("Der Link ist abgelaufen oder wurde schon benutzt. Bitte einen neuen anfordern."); return zeige("p"); }
+  if (tokenHash && neuesPasswort) { await sb.auth.signOut({ scope: "local" }); return zeige("a"); }
+  if (location.hash === "#abmelden") { await sb.auth.signOut(); history.replaceState(null, "", location.pathname); }
+  weiter();
+})();
+</script>
+</body>
+</html>
